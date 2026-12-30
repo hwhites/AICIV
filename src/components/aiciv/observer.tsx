@@ -1,176 +1,49 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
-import { clampCamera, drawWorld, tileFromPointer, type Camera } from "@/components/aiciv/draw-map";
-import {
-  biomeLabel,
-  createWorld,
-  dayNumber,
-  deserializeWorld,
-  hourOfDay,
-  livingCount,
-  seasonName,
-  serializeWorld,
-  stepWorld,
-  temperatureC,
-  type World,
-} from "@/sim/world";
-import type { Policy, SaveBlob } from "@/sim/types";
-
-const SAVE_KEY = "aiciv-world-v1";
-
-type Hud = {
-  step: number;
-  living: number;
-  deaths: number;
-  seed: number;
-  policy: Policy;
-  playing: boolean;
-  speed: number;
-  saved: boolean;
-};
-
-function readSave(): World | null {
-  try {
-    const raw = localStorage.getItem(SAVE_KEY);
-    if (!raw) return null;
-    return deserializeWorld(JSON.parse(raw) as SaveBlob);
-  } catch {
-    return null;
-  }
-}
-
-function writeSave(world: World): void {
-  localStorage.setItem(SAVE_KEY, JSON.stringify(serializeWorld(world)));
-}
-
-export function Observer() {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const worldRef = useRef<World | null>(null);
-  const camRef = useRef<Camera>({ x: 48, y: 48, zoom: 10 });
-  const playRef = useRef(true);
-  const speedRef = useRef(1);
-  const selectedRef = useRef<number | null>(null);
-  const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const drag = useRef<{ x: number; y: number; camX: number; camY: number; moved: boolean; pinch: number; zoom: number } | null>(null);
-
-  const [ready, setReady] = useState(false);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [panelOpen, setPanelOpen] = useState(false);
-  const [hud, setHud] = useState<Hud>({
-    step: 0,
-    living: 12,
-    deaths: 0,
-    seed: 1,
-    policy: "survival",
-    playing: true,
-    speed: 1,
-    saved: false,
-  });
-  const [tick, setTick] = useState(0);
-
-  useEffect(() => {
-    const saved = readSave();
-    const world = saved ?? createWorld(18421, "survival");
-    worldRef.current = world;
-    const across = window.innerWidth < 720 ? 26 : 46;
-    const zoom = Math.max(8, Math.min(18, Math.round(window.innerWidth / across)));
-    camRef.current = { x: world.size / 2, y: world.size / 2, zoom };
-    setHud({
-      step: world.step,
-      living: livingCount(world),
-      deaths: world.deaths,
-      seed: world.seed,
-      policy: world.policy,
-      playing: true,
-      speed: 1,
-      saved: Boolean(saved),
-    });
-    setReady(true);
-  }, []);
-
-  useEffect(() => {
-    if (!ready) return;
-    let frame = 0;
-    let last = performance.now();
-    let acc = 0;
-    let hudAcc = 0;
-    let saveAcc = 0;
-    const loop = (now: number) => {
-      const world = worldRef.current;
-      const canvas = canvasRef.current;
-      if (!world || !canvas) {
-        frame = requestAnimationFrame(loop);
-        return;
-      }
-      const dt = Math.min(0.05, (now - last) / 1000);
-      last = now;
-      acc += dt;
-      hudAcc += dt;
-      saveAcc += dt;
-      const rate = playRef.current ? 6 * speedRef.current : 0;
-      const stepDt = 1 / Math.max(rate, 0.001);
-      if (rate > 0) {
-        let guard = 0;
-        while (acc >= stepDt && guard < 40) {
-          stepWorld(world);
-          acc -= stepDt;
-          guard += 1;
-        }
-      } else {
-        acc = 0;
-      }
-      const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = Math.max(1, Math.floor(rect.width));
-      const h = Math.max(1, Math.floor(rect.height));
-      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
-        canvas.width = Math.floor(w * dpr);
-        canvas.height = Math.floor(h * dpr);
-      }
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        drawWorld(ctx, world, camRef.current, selectedRef.current, w, h);
-      }
-      if (hudAcc > 0.3) {
-        hudAcc = 0;
-        setHud((prev) => ({
-          ...prev,
-          step: world.step,
-          living: livingCount(world),
-          deaths: world.deaths,
-          seed: world.seed,
-          policy: world.policy,
-          playing: playRef.current,
-          speed: speedRef.current,
-        }));
-        setTick((n) => n + 1);
-      }
-      if (saveAcc > 2.5) {
-        saveAcc = 0;
-        writeSave(world);
-        setHud((prev) => ({ ...prev, saved: true }));
-      }
-      frame = requestAnimationFrame(loop);
-    };
-    frame = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(frame);
-  }, [ready]);
-
-  return (
-    <div className="h-screen w-screen bg-[#121610] text-[#e7eadf]">
-      <canvas
-        ref={canvasRef}
-        className="h-full w-full touch-none"
-        onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId);
-          pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        }}
-      />
-      <div className="absolute top-4 left-4 rounded bg-black/60 p-3 text-sm">
-        <div>Day {dayNumber(hud.step)} · {seasonName(hud.step)} · {hourOfDay(hud.step)}:00</div>
-        <div>{hud.living} living · {hud.deaths} deaths</div>
-        <div>Seed {hud.seed} · {hud.policy}</div>
-      </div>
-    </div>
-  );
+import {useEffect,useRef,useState} from "react";
+import {drawWorld,tileFromPointer,type Camera} from "./draw-map";
+import {newCiv,pack,unpack,advance,metrics,validateBrainFile,installBrains,ACTIONS,type Civ,type CivSave} from "../../sim/civ";
+import {dayNumber,hourOfDay,seasonName} from "../../sim/world";
+const key="aiciv-sandbox-v2";
+const btn="rounded border border-[#68775c] bg-[#29392d] px-3 py-2 text-sm";
+const card="rounded border border-[#485742] bg-[#1b261d] p-3";
+export function Observer(){
+ const canvas=useRef<HTMLCanvasElement>(null),cam=useRef<Camera>({x:48,y:48,zoom:5}),active=useRef<Civ|null>(null),drag=useRef<{x:number;y:number;cx:number;cy:number;moved:boolean}|null>(null);
+ const [mode,setMode]=useState("live"),[civ,setCiv]=useState<Civ|null>(null),[rev,setRev]=useState(0),[status,setStatus]=useState("Connecting…"),[selected,setSelected]=useState<number|null>(null),[filter,setFilter]=useState(""),[onlyLive,setOnlyLive]=useState(false),[names,setNames]=useState(true),[play,setPlay]=useState(true),[speed,setSpeed]=useState(6),[tab,setTab]=useState("People"),[file,setFile]=useState<File|null>(null),[token,setToken]=useState(""),[message,setMessage]=useState(""),[refresh,setRefresh]=useState(0),[admin,setAdmin]=useState(false);
+ function show(c:Civ){active.current=c;setCiv(c);setRev(n=>n+1)}
+ useEffect(()=>{let stop=false,busy=false;
+ if(mode==="sandbox"){let c:Civ;try{const raw=localStorage.getItem(key);c=raw?unpack(JSON.parse(raw)):newCiv()}catch{c=newCiv()}show(c);setStatus("Local sandbox · separate world");return}
+ active.current=null;setCiv(null);
+ const poll=async()=>{if(busy)return;busy=true;try{const r=await fetch("/api/civilization",{cache:"no-store"});if(!r.ok)throw Error("HTTP "+r.status);const v=await r.json() as {state:CivSave;backlog:number;adminEnabled:boolean};if(!stop){show(unpack(v.state));setAdmin(v.adminEnabled);setStatus(v.backlog?"Neon connected · catching up "+v.backlog+" steps":"Neon connected · shared world")}}catch(e){if(!stop)setStatus("Shared world unavailable: "+(e instanceof Error?e.message:"network error"))}finally{busy=false}};
+ poll();const timer=setInterval(poll,30000);return()=>{stop=true;clearInterval(timer)}
+ },[mode,refresh]);
+ useEffect(()=>{if(mode!=="sandbox"||!play)return;const timer=setInterval(()=>{const c=active.current;if(!c)return;advance(c,speed);show(c);try{localStorage.setItem(key,JSON.stringify(pack(c)))}catch{setStatus("Sandbox · storage full")}},1000);return()=>clearInterval(timer)},[mode,play,speed]);
+ function fit(){const el=canvas.current,c=active.current;if(!el||!c)return;cam.current={x:c.world.size/2,y:c.world.size/2,zoom:Math.max(1,Math.min(el.clientWidth,el.clientHeight)/c.world.size*.93)};setRev(n=>n+1)}
+ useEffect(()=>{if(civ)fit()},[mode,!!civ]);
+ useEffect(()=>{const el=canvas.current;if(!el||!civ)return;function paint(){if(!el||!civ)return;const rect=el.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2),w=rect.width,h=rect.height;if(w<1||h<1)return;if(el.width!==Math.round(w*d)||el.height!==Math.round(h*d)){el.width=Math.round(w*d);el.height=Math.round(h*d)}
+ const ctx=el.getContext("2d");if(!ctx)return;ctx.setTransform(d,0,0,d,0,0);drawWorld(ctx,civ.world,cam.current,selected,w,h);
+ const z=cam.current.zoom,left=cam.current.x-w/(2*z),top=cam.current.y-h/(2*z),size=civ.world.size;
+ const xy=(k:string)=>[(Number(k)%size-left)*z,(Math.floor(Number(k)/size)-top)*z];
+ for(const [k,v] of Object.entries(civ.walls)){const [x,y]=xy(k);ctx.fillStyle=v==="wood"?"#92643d":"#b2b0a6";ctx.fillRect(x,y,z,z)}
+ for(const k of Object.keys(civ.roofs)){const [x,y]=xy(k);ctx.strokeStyle="#caab71";ctx.strokeRect(x,y,z,z)}
+ for(const [k,v] of Object.entries(civ.crops)){const [x,y]=xy(k);ctx.fillStyle=v>=100?"#ebdc69":"#a5cf63";ctx.fillRect(x+z*.2,y+z*.2,z*.6,z*.6)}
+ for(const k of Object.keys(civ.fires)){const [x,y]=xy(k);ctx.fillStyle="#ff9947";ctx.fillRect(x+z*.2,y+z*.2,z*.6,z*.6)}
+ for(const a of civ.world.agents){if(!a.alive)continue;const x=(a.x+.5-left)*z,y=(a.y+.5-top)*z;if(x<0||x>w||y<0||y>h)continue;ctx.fillStyle=a.id===selected?"#ffce65":"#f1f4d9";ctx.beginPath();ctx.arc(x,y,Math.max(2.5,z*.18),0,Math.PI*2);ctx.fill();if(names){ctx.font="10px system-ui";ctx.textAlign="center";ctx.strokeStyle="#151b15";ctx.lineWidth=3;ctx.strokeText(a.name,x,y-5);ctx.fillText(a.name,x,y-5)}}}
+ paint();const ro=new ResizeObserver(paint);ro.observe(el);return()=>ro.disconnect()},[civ,rev,selected,names]);
+ function focus(id:number){const a=civ?.world.agents.find(x=>x.id===id);if(!a)return;setSelected(id);cam.current={x:a.x+.5,y:a.y+.5,zoom:Math.max(9,cam.current.zoom)};setRev(n=>n+1)}
+ function zoom(f:number){cam.current.zoom=Math.max(1,Math.min(32,cam.current.zoom*f));setRev(n=>n+1)}
+ async function upload(){try{if(!file||file.size>1000000)throw Error("Choose a JSON file under 1 MB");const data=validateBrainFile(JSON.parse(await file.text()));if(mode==="sandbox"){const c=active.current;if(!c)throw Error("Sandbox not loaded");installBrains(c,data);show(c);localStorage.setItem(key,JSON.stringify(pack(c)));setMessage("Model installed in sandbox");return}
+ if(!token)throw Error("Enter your admin token");const r=await fetch("/api/civilization",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify(data)});const v=await r.json();if(!r.ok)throw Error(v.error||"Upload failed");show(unpack(v.state));setMessage("Model installed; previous state backed up");setToken("");setRefresh(n=>n+1)}catch(e){setMessage(e instanceof Error?e.message:"Upload failed")}}
+ function download(){if(!civ)return;const url=URL.createObjectURL(new Blob([JSON.stringify(pack(civ))],{type:"application/json"})),a=document.createElement("a");a.href=url;a.download="aiciv-world-"+civ.world.step+".json";a.click();URL.revokeObjectURL(url)}
+ const m=civ?metrics(civ):null,a=civ?.world.agents.find(x=>x.id===selected),p=a?civ?.people[a.id]:null,people=civ?.world.agents.filter(x=>(!onlyLive||x.alive)&&(x.name+" "+x.id+" "+x.action).toLowerCase().includes(filter.toLowerCase()))||[];
+ return <main className="min-h-screen bg-[#121a14] text-[#e8eddc] p-3 md:p-5">
+ <header className="flex flex-wrap justify-between items-center gap-3 mb-3"><div><h1 className="text-2xl font-bold">AICIV · Civilization observer</h1><p className="text-sm text-[#a9b79e]">{status}</p></div><div className="flex gap-2 flex-wrap"><button className={btn} onClick={()=>setMode("live")}>Shared world</button><button className={btn} onClick={()=>setMode("sandbox")}>Local sandbox</button><button className={btn} onClick={()=>setRefresh(n=>n+1)}>Refresh</button></div></header>
+ {m&&<div className="grid grid-cols-2 md:grid-cols-6 gap-2 mb-3">{[["Day",dayNumber(m.step)],["Season",seasonName(m.step)+" "+hourOfDay(m.step)+":00"],["Living",m.population],["Births",m.births],["Deaths",m.deaths],["Blocks / crops",m.blocks+" / "+m.crops]].map(([k,v])=><div key={k} className={card}><div className="text-xs text-[#a7b39d]">{k}</div><strong className="text-lg">{v}</strong></div>)}</div>}
+ <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_360px]"><section className={card}><div className="flex flex-wrap gap-2 mb-2"><button className={btn} onClick={fit}>See everyone</button><button className={btn} onClick={()=>zoom(1.25)}>+</button><button className={btn} onClick={()=>zoom(.8)}>−</button><button className={btn} onClick={()=>setNames(!names)}>{names?"Hide":"Show"} names</button>{mode==="sandbox"&&<><button className={btn} onClick={()=>setPlay(!play)}>{play?"Pause":"Play"}</button><select className={btn} value={speed} onChange={e=>setSpeed(Number(e.target.value))}>{[1,6,30,120,600].map(x=><option key={x} value={x}>{x} steps/sec</option>)}</select></>}</div>
+ <canvas ref={canvas} className="w-full h-[55vh] md:h-[68vh] bg-[#10140e] rounded touch-none" onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);drag.current={x:e.clientX,y:e.clientY,cx:cam.current.x,cy:cam.current.y,moved:false}}} onPointerMove={e=>{const d=drag.current;if(!d)return;const dx=e.clientX-d.x,dy=e.clientY-d.y;if(Math.abs(dx)+Math.abs(dy)>4)d.moved=true;if(d.moved){cam.current.x=d.cx-dx/cam.current.zoom;cam.current.y=d.cy-dy/cam.current.zoom;setRev(n=>n+1)}}} onPointerUp={e=>{const d=drag.current;drag.current=null;if(!d||d.moved||!civ)return;const q=tileFromPointer(e.currentTarget.getBoundingClientRect(),e.clientX,e.clientY,cam.current);const b=civ.world.agents.find(b=>b.alive&&b.x===q.x&&b.y===q.y);if(b)setSelected(b.id)}} onPointerCancel={()=>{drag.current=null}}/>
+ <p className="text-xs mt-2">Drag to pan · select a person · brown wood · gray stone · green crops · orange fire</p>{!civ&&<p className="p-3">No state loaded. Try Refresh or Local sandbox.</p>}</section>
+ <aside className={card}><div className="flex gap-2 mb-3">{["People","History","Training"].map(t=><button key={t} className={btn} onClick={()=>setTab(t)}>{t}</button>)}</div>
+ {tab==="People"&&<><input className="w-full bg-[#101a13] rounded p-2 mb-2" placeholder="Search citizens" value={filter} onChange={e=>setFilter(e.target.value)}/><label className="text-xs"><input type="checkbox" checked={onlyLive} onChange={e=>setOnlyLive(e.target.checked)}/> Living only</label><div className="max-h-56 overflow-auto space-y-1">{people.map(b=><button key={b.id} className={"block w-full text-left rounded p-2 text-sm "+(b.id===selected?"bg-[#526448]":"bg-[#29392d]")} onClick={()=>focus(b.id)}><strong>{b.name}</strong> #{b.id} · {b.alive?b.action:"Deceased"}<span className="block text-xs">({b.x}, {b.y}) · gen {civ?.people[b.id].generation} · health {Math.round(b.health)}</span></button>)}</div>
+ {a&&p&&<div className="mt-3 space-y-2"><h2 className="font-bold text-lg">{a.name} · #{a.id}</h2><p className="text-sm">Age {(a.ageDays/120).toFixed(1)} years · generation {p.generation}</p>{[["Health",a.health],["Hunger",a.hunger],["Thirst",a.thirst],["Energy",a.energy]].map(([k,v])=><div key={k}><div className="flex justify-between text-xs"><span>{k}</span><span>{Math.round(Number(v))}</span></div><div className="h-2 bg-[#101a13] rounded"><div className="h-full bg-[#a1b67a] rounded" style={{width:Number(v)+"%"}}/></div></div>)}<p className="text-sm">Food {p.food} · wood {p.wood} · stone {p.stone} · seeds {p.seeds}<br/>Reward {p.reward.toFixed(2)} · memories {Object.keys(p.memory).length} · moves {p.moves}<br/>Tool: {p.tool?"yes":"no"} · warmth {p.warmth}°C</p><p className="text-sm">Parents: {p.parents.length?p.parents.map(id=><button key={id} className="underline mr-2" onClick={()=>focus(id)}>#{id}</button>):"Founder"}<br/>Children: {civ?.world.agents.filter(b=>civ.people[b.id].parents.includes(a.id)).map(b=><button key={b.id} className="underline mr-2" onClick={()=>focus(b.id)}>{b.name}</button>)}</p><p className="text-xs">Most used actions: {p.actions.map((v,i)=>({v,n:ACTIONS[i]})).sort((a,b)=>b.v-a.v).slice(0,4).map(x=>x.n+" "+x.v).join(" · ")}</p><p className="text-xs">Social ties: {Object.entries(p.bonds).slice(0,8).map(([id,v])=><button key={id} className="underline mr-2" onClick={()=>focus(Number(id))}>#{id} ({v})</button>)}</p></div>}</>}
+ {tab==="History"&&<><p className="text-sm">Population history</p><div className="flex gap-px items-end h-20 bg-[#101a13] p-1">{(civ?.metrics||[]).slice(-80).map(x=><div key={x.step} title={"Population "+x.population} className="bg-[#91aa74] flex-1 min-w-px" style={{height:Math.max(1,x.population/Math.max(12,...(civ?.metrics||[]).slice(-80).map(m=>m.population))*100)+"%"}}/>)}</div><div className="mt-3 max-h-[55vh] overflow-auto space-y-2">{(civ?.events||[]).slice().reverse().map((e,i)=><div key={i} className="border-b border-[#485742] pb-2 text-sm"><span className="text-xs text-[#a5b49b]">Day {dayNumber(e.step)} · {e.kind}</span><br/>{e.text}</div>)}</div></>}
+ {tab==="Training"&&<div className="space-y-3 text-sm"><p>Active model: <strong>{civ?.model||"—"}</strong></p><p>Run <code>npm run train</code> on your Mac. Upload the resulting JSON file.</p><input type="file" accept=".json,application/json" className="w-full" onChange={e=>setFile(e.target.files?.[0]||null)}/>{mode==="live"&&<><p>{admin?"Live import enabled.":"Set AICIV_ADMIN_TOKEN in Vercel production settings to enable live imports."}</p><input type="password" className="w-full bg-[#101a13] rounded p-2" placeholder="Admin token" value={token} onChange={e=>setToken(e.target.value)}/></>}<button className={btn} onClick={upload}>Install training file</button><p role="status">{message}</p><button className={btn} onClick={download}>Download world snapshot</button></div>}
+ </aside></div></main>
 }
