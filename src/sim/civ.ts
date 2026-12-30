@@ -47,7 +47,15 @@ export function newCiv(seed=18421,brains:Brain[]=[]):Civ {
 }
 export function pack(c:Civ):CivSave {return {...c,format:2,world:serializeWorld(c.world)}}
 export function unpack(s:CivSave):Civ {if(s.format!==2)throw Error("Unsupported civilization save");return {...s,world:deserializeWorld(s.world)}}
-export function installBrains(c:Civ,file:BrainFile){let i=0;for(const a of c.world.agents){if(a.alive){c.people[a.id].brain=file.brains[i++%file.brains.length].slice();}}c.model=file.label;event(c,"model","New training model: "+file.label);}
+export function installBrains(c:Civ,file:BrainFile,reseed=false){
+ if(!c.world.agents.some(a=>a.alive)){
+  if(!reseed)throw Error("Civilization extinct. Select introduce new founders to start again.");
+  if(c.world.agents.length>988)throw Error("World historical population limit reached.");
+  const fresh=createWorld(c.world.seed);
+  for(const old of fresh.agents){const id=c.nextId++,a={...old,id,name:"Citizen "+id,ageDays:old.ageDays*YEAR};const spots=c.world.shores.filter(i=>!c.walls[i]);if(spots.length){const i=spots[range(c.world,spots.length)];a.x=i%c.world.size;a.y=Math.floor(i/c.world.size)}c.world.agents.push(a);c.people[id]=person(c.world,file.brains[(id-1)%file.brains.length]);}
+  event(c,"founding","Twelve new founders introduced by the observer.");
+ }
+ let i=0;for(const a of c.world.agents){if(a.alive){c.people[a.id].brain=file.brains[i++%file.brains.length].slice();}}c.model=file.label;event(c,"model","New training model: "+file.label);}
 function nearWater(w:World,x:number,y:number){return DIR.some(([dx,dy])=>inside(w,x+dx,y+dy)&&w.biome[ix(w,x+dx,y+dy)]<2)}
 function local(c:Civ,a:Agent){
  const w=c.world,p=c.people[a.id],i=ix(w,a.x,a.y),d=DIR[a.facing]||DIR[0],x=a.x+d[0],y=a.y+d[1],j=inside(w,x,y)?ix(w,x,y):-1;
@@ -113,11 +121,14 @@ export function metrics(c:Civ):Metric{
 export function tick(c:Civ){
  const w=c.world;w.step++;
  const winter=seasonIndex(w.step)===3;
- for(let i=w.step%19;i<w.food.length;i+=19){const b=w.biome[i];if(b===3||b===4){if(!winter||w.step%2===0)w.food[i]=Math.min(b===4?150:72,w.food[i]+1);if(b===4&&w.step%11===0)w.wood[i]=Math.min(180,w.wood[i]+1)}}
- for(const k of Object.keys(c.crops))if(!winter&&w.step%6===0)c.crops[k]=Math.min(100,c.crops[k]+(isRaining(w)?2:1));
+ const day=Math.floor(w.step/STEPS_PER_DAY);
+ const drought=seasonIndex(w.step)===1&&day%17>=13;
+ if(w.step%STEPS_PER_DAY===0&&drought&&day%17===13)event(c,"climate","A summer drought began.");
+ for(let i=w.step%19;i<w.food.length;i+=19){const b=w.biome[i];if(b===3||b===4){if(!drought&&(!winter||w.step%2===0))w.food[i]=Math.min(b===4?150:72,w.food[i]+1);if(b===4&&w.step%11===0)w.wood[i]=Math.min(180,w.wood[i]+1)}}
+ for(const k of Object.keys(c.crops))if(!winter&&!drought&&w.step%6===0)c.crops[k]=Math.min(100,c.crops[k]+(isRaining(w)?2:1));
  for(const k of Object.keys(c.fires))if(c.fires[k]<=w.step)delete c.fires[k];
  for(const a of w.agents.slice()){if(!a.alive)continue;const l=local(c,a),p=l.p,old=a.health,{a:n,h}=infer(p.brain,l.inputs,l.mask,w),r=act(c,a,l,n);
-  a.hunger=clamp(a.hunger+(winter?.28:.2)*p.traits[0]);a.thirst=clamp(a.thirst+.34*p.traits[1]);a.energy=clamp(a.energy+(r.moved?-.55:n===6?1.5:.28));
+  a.hunger=clamp(a.hunger+(winter?.28:.2)*p.traits[0]);a.thirst=clamp(a.thirst+(drought?.48:.34)*p.traits[1]);a.energy=clamp(a.energy+(r.moved?-.55:n===6?1.5:.28));
   const cell=ix(w,a.x,a.y);p.warmth=temperatureC(w,a.x,a.y)+(c.roofs[cell]?12:0)+(l.heat?12:0);let cause="";
   if(a.hunger>90||a.thirst>90){a.health-=.8;cause=a.thirst>=a.hunger?"thirst":"hunger"}
   if(p.warmth< -3){a.health-=.25;cause=cause||"cold"}
