@@ -29,7 +29,7 @@ export function authorized(req:Request){
  const a=Buffer.from(req.headers.get("authorization")||""),b=Buffer.from("Bearer "+key);
  return a.length===b.length&&timingSafeEqual(a,b);
 }
-export async function live(file?:unknown){
+export async function live(file?:unknown,reseed=false){
  const model=file===undefined?undefined:validateBrainFile(file);
  await schema();const p=db(),cl=await p.connect();
  try{
@@ -46,7 +46,7 @@ export async function live(file?:unknown){
  if(ticks){advance(c,ticks);clock+=ticks*STEP_MS}
  if(model){
  await cl.query("INSERT INTO aiciv_checkpoints(step,reason,state) VALUES($1,$2,$3)",[c.world.step,"before model import",JSON.stringify(pack(c))]);
- installBrains(c,model);
+ installBrains(c,model,reseed);
  await cl.query("INSERT INTO aiciv_models(label,file) VALUES($1,$2)",[model.label,JSON.stringify(model)]);
  }
  const state=pack(c);
