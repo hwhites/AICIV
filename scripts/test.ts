@@ -1,0 +1,15 @@
+import assert from "node:assert/strict";
+import { newCiv, pack, unpack, advance, validBrain, validateBrainFile, installBrains, INPUTS,HIDDEN,OUTPUTS } from "../src/sim/civ.ts";
+const a=newCiv(18421),b=newCiv(18421);
+assert.equal(a.world.agents.length,12);
+assert(a.world.agents.every(x=>validBrain(a.people[x.id].brain)));
+advance(a,240);advance(b,240);
+assert.deepEqual(pack(a),pack(b));
+const c=unpack(JSON.parse(JSON.stringify(pack(a))));
+advance(c,120);advance(a,120);
+assert.deepEqual(pack(c),pack(a));
+assert(c.world.agents.every(x=>x.x>=0&&x.x<c.world.size&&x.y>=0&&x.y<c.world.size&&x.health>=0&&x.health<=100));
+assert.throws(()=>validateBrainFile({brains:[[NaN]]}));
+const brain=c.people[1].brain.slice(),file=validateBrainFile({format:"aiciv-brains-v1",input:INPUTS,hidden:HIDDEN,output:OUTPUTS,label:"test",brains:[brain]});
+const before=c.world.step;installBrains(c,file);assert.equal(c.world.step,before);assert.equal(c.model,"test");assert(c.world.agents.filter(x=>x.alive).every(x=>JSON.stringify(c.people[x.id].brain)===JSON.stringify(brain)));
+console.log("Determinism, checkpoint continuation, bounds and import checks passed");
