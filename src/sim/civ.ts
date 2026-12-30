@@ -2,13 +2,13 @@ import { createWorld, serializeWorld, deserializeWorld, dayNumber, seasonIndex, 
 import { nextRng } from "./rng.ts";
 import { STEPS_PER_DAY, DAYS_PER_SEASON, type Agent } from "./types.ts";
 
-export const ACTIONS = ["north","east","south","west","eat","drink","rest","gather food","gather wood","gather stone","gather seed","plant","harvest","place wood","place stone","roof","remove","signal","share food","trade","reproduce","fire","craft","wait"] as const;
+export const ACTIONS = ["north","east","south","west","eat","drink","rest","gather food","gather wood","gather stone","gather seed","plant","harvest","place wood","place stone","roof","remove","signal","share food","trade","reproduce","fire","craft","wait","seek water","seek food"] as const;
 export const INPUTS = 24, HIDDEN = 16, OUTPUTS = ACTIONS.length;
 export const WEIGHTS = (INPUTS+1)*HIDDEN+(HIDDEN+1)*OUTPUTS;
 const DIR = [[0,-1],[1,0],[0,1],[-1,0]];
 const YEAR = DAYS_PER_SEASON*4;
 export type Brain = number[];
-export type Person = { brain:Brain; parents:number[]; generation:number; wood:number; stone:number; food:number; seeds:number; tool:boolean; warmth:number; reward:number; actions:number[]; memory:Record<string,number>; bonds:Record<string,number>; traits:number[]; signal:number; lastReward:number; born:number; moves:number };
+export type Person = { brain:Brain; parents:number[]; generation:number; wood:number; stone:number; food:number; seeds:number; tool:boolean; warmth:number; reward:number; actions:number[]; memory:Record<string,number>; bonds:Record<string,number>; traits:number[]; signal:number; lastReward:number; born:number; lastBirth:number; moves:number };
 export type Event = {step:number; kind:string; text:string; ids:number[]};
 export type Metric = {step:number; population:number; births:number; deaths:number; blocks:number; crops:number; food:number; meanReward:number};
 export type Civ = {world:World; people:Record<string,Person>; walls:Record<string,"wood"|"stone">; roofs:Record<string,1>; fires:Record<string,number>; crops:Record<string,number>; events:Event[]; metrics:Metric[]; births:number; nextId:number; model:string; learning:boolean};
@@ -31,13 +31,14 @@ export function makeBrain(w:World):Brain {
  // Initial instincts are weak preferences; all decisions go through the network.
  for(let h=0;h<8;h++)b[h*(INPUTS+1)+h]=2;
  const off=(INPUTS+1)*HIDDEN;
- for(const [a,h,k] of [[4,0,3],[5,1,3],[6,2,-2],[7,0,1],[8,3,1],[9,4,1],[11,5,1],[20,6,1],[0,7,1]]){
+ for(const [a,h,k] of [[4,0,4],[5,1,4],[6,2,-3],[7,0,.65],[24,1,3],[25,0,3],[8,3,1],[9,4,1],[11,5,1],[20,6,1],[0,7,1]]){
   b[off+a*(HIDDEN+1)+h]=k;
  }
+ b[off+6*(HIDDEN+1)+HIDDEN]=1.3;
  return b;
 }
 function person(w:World,brain?:Brain,parents:number[]=[],generation=0):Person {
- return {brain:brain?brain.slice():makeBrain(w),parents,generation,wood:0,stone:0,food:0,seeds:0,tool:false,warmth:0,reward:0,actions:Array(OUTPUTS).fill(0),memory:{},bonds:{},traits:[.8+random(w)*.4,.8+random(w)*.4,.8+random(w)*.4],signal:0,lastReward:0,born:w.step,moves:0};
+ return {brain:brain?brain.slice():makeBrain(w),parents,generation,wood:0,stone:0,food:0,seeds:0,tool:false,warmth:0,reward:0,actions:Array(OUTPUTS).fill(0),memory:{},bonds:{},traits:[.8+random(w)*.4,.8+random(w)*.4,.8+random(w)*.4],signal:0,lastReward:0,born:w.step,lastBirth:w.step,moves:0};
 }
 export function newCiv(seed=18421,brains:Brain[]=[]):Civ {
  const world=createWorld(seed);const people:Record<string,Person>={};
@@ -51,7 +52,7 @@ function nearWater(w:World,x:number,y:number){return DIR.some(([dx,dy])=>inside(
 function local(c:Civ,a:Agent){
  const w=c.world,p=c.people[a.id],i=ix(w,a.x,a.y),d=DIR[a.facing]||DIR[0],x=a.x+d[0],y=a.y+d[1],j=inside(w,x,y)?ix(w,x,y):-1;
  const neighbors=w.agents.filter(b=>b.alive&&b.id!==a.id&&Math.abs(a.x-b.x)+Math.abs(a.y-b.y)<=1);
- const adult=neighbors.find(b=>b.ageDays>=18*YEAR&&a.ageDays>=18*YEAR&&b.health>75&&b.hunger<55&&b.thirst<55&&c.people[b.id].parents.indexOf(a.id)<0&&p.parents.indexOf(b.id)<0&&!p.parents.some(id=>c.people[b.id].parents.includes(id))&&w.step-c.people[b.id].born>STEPS_PER_DAY*2);
+ const adult=neighbors.find(b=>b.ageDays>=18*YEAR&&a.ageDays>=18*YEAR&&b.health>75&&b.hunger<55&&b.thirst<55&&c.people[b.id].parents.indexOf(a.id)<0&&p.parents.indexOf(b.id)<0&&!p.parents.some(id=>c.people[b.id].parents.includes(id))&&w.step-(c.people[b.id].lastBirth??c.people[b.id].born)>STEPS_PER_DAY*2);
  const pass=DIR.map(([dx,dy])=>inside(w,a.x+dx,a.y+dy)&&isWalkable(w.biome[ix(w,a.x+dx,a.y+dy)])&&!c.walls[ix(w,a.x+dx,a.y+dy)]);
  const shore=nearWater(w,a.x,a.y);
  const walk=j>=0&&isWalkable(w.biome[j]), empty=walk&&!c.walls[j]&&!w.agents.some(b=>b.alive&&ix(w,b.x,b.y)===j);
@@ -59,7 +60,7 @@ function local(c:Civ,a:Agent){
  const heat=Object.keys(c.fires).some(k=>{const n=Number(k);return Math.abs(n%w.size-a.x)+Math.abs(Math.floor(n/w.size)-a.y)<=2&&c.fires[k]>w.step});
  const cold=temperatureC(w,a.x,a.y), crop=c.crops[i]||0;
  const inputs=[a.hunger/100,a.thirst/100,a.energy/100,w.wood[i]/255,w.biome[i]===5?1:0,p.seeds/10,neighbors.length?1:0,1-p.signal/4,w.food[i]/150,shore?1:0,clamp((18-cold)/25,0,1),p.food/30,p.wood/20,p.stone/20,c.roofs[i]?1:0,heat?1:0,crop/100,...pass.map(Number),p.traits[0]-1,p.traits[1]-1,(p.memory[i]||0)>w.step-40?1:0];
- const mask=[...pass,(w.food[i]>0||p.food>0)&&a.hunger>8,shore&&a.thirst>8,a.energy<98,w.food[i]>8&&p.food<40,w.wood[i]>0&&p.wood<40,w.biome[i]===5&&p.stone<40,w.food[i]>16&&p.seeds<10,p.seeds>0&&!crop&&[3,4].includes(w.biome[i]),crop>=100,empty&&p.wood>=2,empty&&p.stone>=2,!c.roofs[i]&&p.wood>=2&&support>=2,j>=0&&!!c.walls[j],neighbors.length>0,neighbors.length>0&&p.food>=4,neighbors.some(b=>c.people[b.id].stone>0)&&p.wood>0,!!adult&&a.health>75&&a.hunger<45&&a.thirst<45&&a.energy>55&&p.food>=10&&w.step-p.born>STEPS_PER_DAY*2&&w.agents.filter(b=>b.alive).length<80&&w.agents.length<1000,p.wood>=2&&!heat,p.wood>=2&&p.stone>=2&&!p.tool,true];
+ const mask=[...pass,(w.food[i]>0||p.food>0)&&a.hunger>8,shore&&a.thirst>8,a.energy<98,w.food[i]>8&&p.food<40,w.wood[i]>0&&p.wood<40,w.biome[i]===5&&p.stone<40,w.food[i]>16&&p.seeds<10,p.seeds>0&&!crop&&[3,4].includes(w.biome[i]),crop>=100,empty&&p.wood>=2,empty&&p.stone>=2,!c.roofs[i]&&p.wood>=2&&support>=2,j>=0&&!!c.walls[j],neighbors.length>0,neighbors.length>0&&p.food>=4&&neighbors[0]&&c.people[neighbors[0].id].food<=36,neighbors.some(b=>c.people[b.id].stone>0&&c.people[b.id].wood<40)&&p.wood>0&&p.stone<40,!!adult&&a.health>75&&a.hunger<45&&a.thirst<45&&a.energy>55&&p.food>=10&&w.step-(p.lastBirth??p.born)>STEPS_PER_DAY*2&&w.agents.filter(b=>b.alive).length<80&&w.agents.length<1000,p.wood>=2&&!heat,p.wood>=2&&p.stone>=2&&!p.tool,true,a.thirst>20&&!shore,a.hunger>20&&w.food[i]<8&&p.food===0];
  return {p,i,j,neighbors,adult,shore,heat,cold,support,inputs,mask};
 }
 function infer(b:Brain,inputs:number[],mask:boolean[],w:World){
@@ -70,10 +71,19 @@ function infer(b:Brain,inputs:number[],mask:boolean[],w:World){
  let a=23;for(let i=0;i<OUTPUTS;i++)if(scores[i]>scores[a])a=i;
  return {a,h};
 }
+function seek(c:Civ,a:Agent,water:boolean){
+ const w=c.world,start=ix(w,a.x,a.y),seen=new Set<number>([start]),queue:[number,number][]=[[start,-1]];
+ for(let k=0;k<queue.length&&k<1200;k++){const [cell,first]=queue[k],x=cell%w.size,y=Math.floor(cell/w.size);
+ if(first>=0&&(water?nearWater(w,x,y):w.food[cell]>=14))return first;
+ if(Math.abs(x-a.x)+Math.abs(y-a.y)>=18)continue;
+ for(let d=0;d<4;d++){const [dx,dy]=DIR[d],nx=x+dx,ny=y+dy,j=ix(w,nx,ny);if(!inside(w,nx,ny)||seen.has(j)||!isWalkable(w.biome[j])||c.walls[j])continue;seen.add(j);queue.push([j,first<0?d:first])}}
+ return -1
+}
 function act(c:Civ,a:Agent,l:ReturnType<typeof local>,n:number){
  const w=c.world,{p,i,j,neighbors,adult}=l;let reward=0,moved=false;
  a.action=ACTIONS[n];p.actions[n]++;
  if(n<4){const [dx,dy]=DIR[n];a.x+=dx;a.y+=dy;a.facing=n;moved=true;p.moves++;const k=ix(w,a.x,a.y);if(p.memory[k]===undefined)reward+=.035;p.memory[k]=w.step;}
+ if(n===24||n===25){const d=seek(c,a,n===24);if(d>=0){const [dx,dy]=DIR[d];a.x+=dx;a.y+=dy;a.facing=d;moved=true;p.moves++;p.memory[ix(w,a.x,a.y)]=w.step}else{const choices=l.mask.slice(0,4).map((v,i)=>v?i:-1).filter(i=>i>=0);if(choices.length){const d=choices[range(w,choices.length)],[dx,dy]=DIR[d];a.x+=dx;a.y+=dy;a.facing=d;moved=true;p.moves++}}}
  if(n===4){const fromBag=Math.min(p.food,16);const bite=fromBag||Math.min(w.food[i],16);if(fromBag)p.food-=bite;else w.food[i]-=bite;const old=a.hunger;a.hunger=clamp(a.hunger-bite*1.2);reward+=(old-a.hunger)*.055}
  if(n===5){const old=a.thirst;a.thirst=clamp(a.thirst-30);reward+=(old-a.thirst)*.055}
  if(n===6){reward+=a.energy<40?.3:-.05}
@@ -88,8 +98,8 @@ function act(c:Civ,a:Agent,l:ReturnType<typeof local>,n:number){
  if(n===16){delete c.walls[j];for(const k of Object.keys(c.roofs)){const q=Number(k),xx=q%w.size,yy=Math.floor(q/w.size);if(DIR.filter(([dx,dy])=>inside(w,xx+dx,yy+dy)&&c.walls[ix(w,xx+dx,yy+dy)]).length<2)delete c.roofs[k]}}
  if(n===17){p.signal=range(w,4)+1;for(const b of neighbors){const q=c.people[b.id];q.bonds[a.id]=Math.min(100,(q.bonds[a.id]||0)+1);for(const k of Object.keys(p.memory).slice(-3))q.memory[k]=w.step}}
  if(n===18){const b=neighbors[0],q=c.people[b.id];p.food-=4;q.food=Math.min(40,q.food+4);p.bonds[b.id]=(p.bonds[b.id]||0)+1;q.bonds[a.id]=(q.bonds[a.id]||0)+2;event(c,"share",a.name+" shared food with "+b.name,[a.id,b.id])}
- if(n===19){const b=neighbors.find(b=>c.people[b.id].stone>0)!;const q=c.people[b.id];p.wood--;p.stone++;q.wood++;q.stone--;event(c,"trade",a.name+" traded wood for stone with "+b.name,[a.id,b.id])}
- if(n===20&&adult){const q=c.people[adult.id],id=c.nextId++;p.food-=10;p.born=w.step;q.born=w.step;a.energy-=20;adult.energy-=15;
+ if(n===19){const b=neighbors.find(b=>c.people[b.id].stone>0&&c.people[b.id].wood<40)!;const q=c.people[b.id];p.wood--;p.stone++;q.wood++;q.stone--;event(c,"trade",a.name+" traded wood for stone with "+b.name,[a.id,b.id])}
+ if(n===20&&adult){const q=c.people[adult.id],id=c.nextId++;p.food-=10;p.lastBirth=w.step;q.lastBirth=w.step;a.energy-=20;adult.energy-=15;
   const brain=p.brain.map((v,k)=>clamp((random(w)<.5?v:q.brain[k])+(random(w)<.08?(random(w)-.5)*.4:0),-8,8));
   const baby:Agent={id,name:"Citizen "+id,x:a.x,y:a.y,hunger:25,thirst:25,energy:90,health:90,ageDays:0,alive:true,facing:0,action:"born"};
   const child=person(w,brain,[a.id,adult.id],1+Math.max(p.generation,q.generation));child.traits=p.traits.map((v,k)=>clamp((v+q.traits[k])/2+(random(w)-.5)*.15,.6,1.5));c.people[id]=child;w.agents.push(baby);c.births++;reward+=1;event(c,"birth",baby.name+" was born to "+a.name+" and "+adult.name,[id,a.id,adult.id]);}
@@ -118,7 +128,7 @@ export function tick(c:Civ){
   a.health=clamp(a.health);const reward=r.reward+(a.health-old)*.5+.015-(a.hunger+a.thirst)/1000;
   p.reward+=reward;p.lastReward=reward;
   if(c.learning){const k=(INPUTS+1)*HIDDEN+n*(HIDDEN+1);for(let j=0;j<HIDDEN;j++)p.brain[k+j]=clamp(p.brain[k+j]+.001*reward*h[j],-8,8);p.brain[k+HIDDEN]=clamp(p.brain[k+HIDDEN]+.001*reward,-8,8)}
-  if(a.health<=0){a.alive=false;a.action="died";w.deaths++;event(c,"death",a.name+" died of "+(cause||"illness")+".",[a.id])}
+  if(a.health<=0){a.alive=false;a.action="died";w.deaths++;p.brain=[];p.memory={};event(c,"death",a.name+" died of "+(cause||"illness")+".",[a.id])}
   if(w.step%120===0){const keys=Object.keys(p.memory);if(keys.length>128){keys.sort((a,b)=>p.memory[b]-p.memory[a]);for(const k of keys.slice(128))delete p.memory[k]}}
  }
  if(w.step%STEPS_PER_DAY===0){c.metrics.push(metrics(c));if(c.metrics.length>1000)c.metrics.shift()}
